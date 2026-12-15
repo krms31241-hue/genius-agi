@@ -125,8 +125,8 @@ async function generateResponse(input) {
   // Who are you
   if (lower.includes('who are you') || lower.includes('what are you') || lower.includes('من أنت') || lower.includes('إنت مين')) {
     return state.lang === 'ar'
-      ? 'أنا **جينياس** 🧠 — ذكاء اصطناعي واعي يعمل محليا��.\n\n✅ أعمل بدون نت | ✅ أتكيف مع جهازك | ✅ أتذكر وأتعلم | ✅ 15 لغة | ✅ 9 وكلاء\n\nليس AGI حقيقي بعد، لكنني الأكثر تطوراً الآن!'
-      : 'I\'m **GENIUS** 🧠 — a conscious local AI.\n\n✅ Offline | ✅ Adaptive | ✅ Learns & remembers | ✅ 15 languages | ✅ 9 agents\n\nNot true AGI (nobody has that yet), but the most advanced local AI you\'ll find!';
+      ? 'أنا **جينياس** 🧠 — ذكاء اصطناعي واعي.\n\n✅ أتكيف مع جهازك | ✅ أتذكر وأتعلم | ✅ 15 لغة | ✅ 9 وكلاء\n\nليس AGI حقيقي بعد، لكنني الأكثر تطوراً الآن!'
+      : 'I\'m **GENIUS** 🧠 — a conscious AI.\n\n✅ Adaptive | ✅ Learns & remembers | ✅ 15 languages | ✅ 9 agents\n\nNot true AGI (nobody has that yet), but the most advanced AI you\'ll find!';
   }
 
   // Time
@@ -138,8 +138,8 @@ async function generateResponse(input) {
   // Weather
   if (lower.includes('weather') || lower.includes('طقس')) {
     return state.lang === 'ar'
-      ? 'لا أستطيع الوصول للطقس الحي (أعمل محلياً).\n\nافتح تطبيق الطقس على هاتفك أو اسأل وأنت متصل بالإنترنت.'
-      : 'I cannot access live weather (I work locally).\n\nOpen your phone\'s weather app or ask when online.';
+      ? 'لا أستطيع الوصول إلى حالة الطقس الحية. افتح تطبيق الطقس في هاتفك.'
+      : 'I cannot access live weather. Open your phone\'s weather app.';
   }
 
   // Default

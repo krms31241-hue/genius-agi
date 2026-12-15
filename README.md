@@ -1,6 +1,6 @@
-# 🧠 GENIUS AGI — Advanced Local AI Assistant
+# 🧠 GENIUS AGI — Advanced AI Assistant
 
-A powerful, conscious AGI (Artificial General Intelligence) system that runs entirely locally and offline. Combines an intelligent Python backend with a beautiful responsive web interface.
+A conscious AI assistant combining a Python backend with a responsive web interface. Messages are sent to the server and, when `AI_GATEWAY_API_KEY` is configured, to the AI provider. Without that key, the server returns fixed fallback responses.
 
 ## ✨ Key Features
 
@@ -19,11 +19,11 @@ A powerful, conscious AGI (Artificial General Intelligence) system that runs ent
 - Optimizes UI and processing based on device power
 - Scales from low-end Android to high-end desktops
 
-### 🔌 100% Offline
-- Works without internet after first load
-- Service Worker caches everything
-- Local IndexedDB storage
-- No cloud API calls
+### 🌐 Server-backed Responses
+- Chat messages are sent to the Python server
+- When `AI_GATEWAY_API_KEY` is configured, messages are sent to the selected AI provider
+- Without the key, the server returns fixed fallback responses
+- Conversations are stored in browser IndexedDB
 
 ### 🎨 Rich Interface
 - 6 Beautiful themes (Dark, Light, Ocean, Forest, Sunset, Cyber)
@@ -75,7 +75,7 @@ The server will start on `http://localhost:8000`
 ```
 index.html              Main app
 manifest.json          PWA config
-service-worker.js      Offline caching
+service-worker.js      Removes existing service worker registrations and caches
 
 js/
 ├── app.js             Core application logic
@@ -156,10 +156,9 @@ Sent back to frontend → Rendered with animations
 
 ## 🔒 Privacy
 
-✅ **Zero data leaves your device**
-- All processing happens locally
+Chat messages are sent to the Python server. When `AI_GATEWAY_API_KEY` is configured, the server sends them to the selected AI provider; without it, the server returns fixed fallback responses.
 - No tracking or analytics
-- No cloud storage required
+- Cloud storage is optional (Google Drive)
 - Export your data anytime as JSON
 - Delete all data on demand
 
@@ -173,7 +172,7 @@ genius-agi/
 ├── server.py                 # FastAPI server
 ├── requirements.txt          # Python dependencies
 ├── manifest.json             # PWA manifest
-├── service-worker.js         # Offline support
+├── service-worker.js         # Removes old service worker registrations and caches
 │
 ├── js/
 │   ├── app.js               # 26KB - Core app logic
@@ -214,7 +213,12 @@ genius-agi/
 PORT=8000                    # Server port
 DEVICE_MODE=auto           # auto, low, medium, high
 LANG=ar                    # Default language
+CHAT_API_KEY=               # Required for /api/chat; returns 401 when unset
+HOST=127.0.0.1              # Default server bind address
+CORS_ORIGINS=               # Comma-separated; defaults to localhost:8000
+AI_GATEWAY_API_KEY=         # Optional
 ```
+The web UI's `Server API key` field must match `CHAT_API_KEY`. Generate it with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ### Settings (In-App)
 - Theme selection (Dark/Light/Ocean/Forest/Sunset/Cyber)
@@ -301,7 +305,7 @@ Just run `python server.py` and open browser
 1. Open app in Chrome
 2. Tap menu (⋮) → "Add to Home screen"
 3. Confirm → Opens as native app
-4. Works offline!
+4. Requires an internet connection to reach the server
 
 ### iOS Safari
 1. Open app in Safari
@@ -336,7 +340,7 @@ See [LICENSE](LICENSE) for details.
 
 ## 🙏 Credits
 
-Built with ❤️ for offline AI accessibility.
+Built with ❤️ for AI accessibility.
 
 **Author:** Karam Saleh  
 **Status:** Active Development  
@@ -359,7 +363,7 @@ Built with ❤️ for offline AI accessibility.
 - [x] 9 specialized agents
 - [x] Consciousness simulation
 - [x] Multi-language support
-- [x] Offline operation
+- [x] Server-backed chat
 - [ ] Vision capabilities
 - [ ] Voice synthesis improvements
 - [ ] Real LLM integration (optional)
