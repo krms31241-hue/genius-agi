@@ -2,6 +2,7 @@
 
 import logging
 import json
+import os
 from typing import Dict, List, Any, Optional
 from datetime import datetime
 from pathlib import Path
@@ -11,9 +12,9 @@ logger = logging.getLogger(__name__)
 class MemoryManager:
     """Manages short-term, long-term, and episodic memory"""
     
-    def __init__(self, storage_dir: str = "memory_data"):
+    def __init__(self, storage_dir: str = os.getenv("MEMORY_DIR", "memory_data")):
         self.storage_dir = Path(storage_dir)
-        self.storage_dir.mkdir(exist_ok=True)
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
         
         self.working_memory: Dict[str, Any] = {}  # Short-term
         self.facts: List[Dict] = []  # Long-term facts

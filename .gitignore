@@ -5,6 +5,8 @@ __pycache__/
 htmlcov/
 .mypy_cache/
 .ruff_cache/
+.venv*/
+venv/
 .lab_backups/
 *.log
 providers_dump.txt
@@ -15,6 +17,7 @@ core/providers_backup/
 *.backup
 
 # Local runtime data
+memory_data/
 memory_core.db
 *.bak
 

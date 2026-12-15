@@ -137,18 +137,23 @@ function renderChatList() {
   });
   let html = '';
   const sections = [{ key: 'today', label: 'Today' }, { key: 'yesterday', label: 'Yesterday' }, { key: 'week', label: 'Last 7 Days' }, { key: 'older', label: 'Older' }];
+  const visibleChats = [];
   sections.forEach(sec => {
     if (groups[sec.key].length) {
       html += '<div style="font-size:11px;color:var(--text-muted);margin:12px 0 6px;padding:0 4px;font-weight:600">' + sec.label + '</div>';
       groups[sec.key].forEach(chat => {
         const isActive = chat.id === state.currentChatId;
         const time = new Date(chat.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        html += '<div class="chat-item ' + (isActive ? 'active' : '') + '" data-id="' + chat.id + '"><span class="chat-item-icon">💬</span><span class="chat-item-text">' + escapeHtml(chat.title) + '</span><span class="chat-item-time">' + time + '</span></div>';
+        const index = visibleChats.push(chat) - 1;
+        html += '<div class="chat-item ' + (isActive ? 'active' : '') + '" data-chat-index="' + index + '"><span class="chat-item-icon">💬</span><span class="chat-item-text"></span><span class="chat-item-time">' + time + '</span></div>';
       });
     }
   });
   list.innerHTML = html || '<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:13px">No chats yet</div>';
   list.querySelectorAll('.chat-item').forEach(item => {
+    const chat = visibleChats[Number(item.dataset.chatIndex)];
+    item.dataset.id = chat.id;
+    item.querySelector('.chat-item-text').textContent = chat.title;
     item.addEventListener('click', () => { state.currentChatId = item.getAttribute('data-id'); renderChatList(); renderMessages(); closeSidebar(); });
   });
 }
@@ -193,7 +198,11 @@ function toast(message, type) {
   const icon = type === 'error' ? '❌' : type === 'success' ? '✅' : 'ℹ️';
   const el = document.createElement('div');
   el.className = 'toast';
-  el.innerHTML = '<span>' + icon + '</span><span>' + message + '</span>';
+  const iconEl = document.createElement('span');
+  iconEl.textContent = icon;
+  const messageEl = document.createElement('span');
+  messageEl.textContent = message;
+  el.append(iconEl, messageEl);
   container.appendChild(el);
   setTimeout(() => el.remove(), 3000);
 }
@@ -235,11 +244,13 @@ async function processMessage(input) {
   await new Promise(r => setTimeout(r, baseDelay + Math.random() * 700 + consciousnessDelay));
 
   let response;
+  let authFailure = false;
 
   try {
+    const apiKey = sessionStorage.getItem('chatApiKey') || '';
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
       body: JSON.stringify({
         message: input,
         agent: state.agent,
@@ -247,7 +258,13 @@ async function processMessage(input) {
       })
     });
 
-    if (res.ok) {
+    if (res.status === 401) {
+      sessionStorage.removeItem('chatApiKey');
+      const keyInput = document.getElementById('chat-api-key');
+      if (keyInput) keyInput.value = '';
+      response = 'المفتاح غير صحيح';
+      authFailure = true;
+    } else if (res.ok) {
       const data = await res.json();
       response = data.response || 'No response';
     } else {
@@ -258,18 +275,22 @@ async function processMessage(input) {
     response = await generateResponse(input);
   }
   
-  response = selfCorrect(response, input);
-  response = injectConsciousness(response, userEmotion);
+  if (!authFailure) {
+    response = selfCorrect(response, input);
+    response = injectConsciousness(response, userEmotion);
+  }
 
-  if (Math.random() < 0.5) {
-    const reflections = [
-      'I just processed: ' + input.slice(0, 30) + '...',
-      'The user seems ' + userEmotion + '. I adjusted my response.',
-      'This used ' + Math.round(s.energy) + '% of my energy.',
-      'Curiosity at ' + Math.round(s.curiosity) + '%.',
-      'I am learning from this interaction.'
-    ];
-    addThought(reflections[Math.floor(Math.random() * reflections.length)], 'reflective');
+  if (!authFailure) {
+    if (Math.random() < 0.5) {
+      const reflections = [
+        'I just processed: ' + input.slice(0, 30) + '...',
+        'The user seems ' + userEmotion + '. I adjusted my response.',
+        'This used ' + Math.round(s.energy) + '% of my energy.',
+        'Curiosity at ' + Math.round(s.curiosity) + '%.',
+        'I am learning from this interaction.'
+      ];
+      addThought(reflections[Math.floor(Math.random() * reflections.length)], 'reflective');
+    }
   }
 
   removeThinking(thinkingId);
@@ -449,7 +470,33 @@ function importData(file) {
   reader.onload = async (e) => {
     try {
       const data = JSON.parse(e.target.result);
-      if (data.chats) { state.chats = data.chats; state.currentChatId = state.chats[0] ? state.chats[0].id : null; for (const chat of state.chats) await saveChat(chat); }
+      if (!data || typeof data !== 'object' || !Array.isArray(data.chats)) throw new Error('Invalid backup');
+      for (const chat of data.chats) {
+        if (!chat || typeof chat !== 'object' || Array.isArray(chat) ||
+            typeof chat.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(chat.id) ||
+            typeof chat.title !== 'string' || !Array.isArray(chat.messages)) {
+          throw new Error('Invalid chat');
+        }
+        for (const message of chat.messages) {
+          if (!message || typeof message !== 'object' || Array.isArray(message) ||
+              (message.role !== 'user' && message.role !== 'assistant') ||
+              typeof message.content !== 'string') {
+            throw new Error('Invalid message');
+          }
+        }
+      }
+      if ('memory' in data && (!data.memory || typeof data.memory !== 'object' ||
+          Array.isArray(data.memory) || Object.getPrototypeOf(data.memory) !== Object.prototype)) {
+        throw new Error('Invalid memory');
+      }
+      if ('files' in data && (!Array.isArray(data.files) ||
+          !data.files.every(file => file && typeof file === 'object' && !Array.isArray(file) &&
+            typeof file.name === 'string' && Number.isFinite(file.size)))) {
+        throw new Error('Invalid files');
+      }
+      state.chats = data.chats;
+      state.currentChatId = state.chats[0] ? state.chats[0].id : null;
+      for (const chat of state.chats) await saveChat(chat);
       if (data.memory) { state.memory = data.memory; await saveMemory(); }
       if (data.files) state.files = data.files;
       renderChatList(); renderMessages(); toast('Data imported!', 'success');
@@ -540,6 +587,11 @@ async function init() {
   if (btnFiles) btnFiles.addEventListener('click', () => openModal('modal-files'));
   const btnSandbox = document.getElementById('btn-sandbox');
   if (btnSandbox) btnSandbox.addEventListener('click', () => openModal('modal-sandbox'));
+  const apiKeyInput = document.getElementById('chat-api-key');
+  if (apiKeyInput) {
+    apiKeyInput.value = sessionStorage.getItem('chatApiKey') || '';
+    apiKeyInput.addEventListener('input', () => sessionStorage.setItem('chatApiKey', apiKeyInput.value));
+  }
   const btnSend = document.getElementById('btn-send');
   if (btnSend) btnSend.addEventListener('click', async () => {
     const input = document.getElementById('message-input');
@@ -604,7 +656,8 @@ async function init() {
   window.addEventListener('offline', () => { state.isOnline = false; showDeviceInfo(); });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('service-worker.js').catch(() => {});
+    navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+    if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
   }
 }
 
