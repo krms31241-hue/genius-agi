@@ -224,6 +224,7 @@ function learnFromInteraction(input, response) {
 
 async function processMessage(input) {
   if (!input.trim()) return;
+  if (!getCurrentChat()) createChat();
   addMessage('user', input);
   state.isProcessing = true;
   const sendBtn = document.getElementById('btn-send');
@@ -244,13 +245,11 @@ async function processMessage(input) {
   await new Promise(r => setTimeout(r, baseDelay + Math.random() * 700 + consciousnessDelay));
 
   let response;
-  let authFailure = false;
 
   try {
-    const apiKey = sessionStorage.getItem('chatApiKey') || '';
     const res = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: input,
         agent: state.agent,
@@ -258,15 +257,9 @@ async function processMessage(input) {
       })
     });
 
-    if (res.status === 401) {
-      sessionStorage.removeItem('chatApiKey');
-      const keyInput = document.getElementById('chat-api-key');
-      if (keyInput) keyInput.value = '';
-      response = 'المفتاح غير صحيح';
-      authFailure = true;
-    } else if (res.ok) {
+    if (res.ok) {
       const data = await res.json();
-      response = data.response || 'No response';
+      response = data.response || data.reply || data.message || 'No response';
     } else {
       throw new Error('Server error');
     }
@@ -274,23 +267,19 @@ async function processMessage(input) {
     console.error("Backend error:", error);
     response = await generateResponse(input);
   }
-  
-  if (!authFailure) {
-    response = selfCorrect(response, input);
-    response = injectConsciousness(response, userEmotion);
-  }
 
-  if (!authFailure) {
-    if (Math.random() < 0.5) {
-      const reflections = [
-        'I just processed: ' + input.slice(0, 30) + '...',
-        'The user seems ' + userEmotion + '. I adjusted my response.',
-        'This used ' + Math.round(s.energy) + '% of my energy.',
-        'Curiosity at ' + Math.round(s.curiosity) + '%.',
-        'I am learning from this interaction.'
-      ];
-      addThought(reflections[Math.floor(Math.random() * reflections.length)], 'reflective');
-    }
+  response = selfCorrect(response, input);
+  response = injectConsciousness(response, userEmotion);
+
+  if (Math.random() < 0.5) {
+    const reflections = [
+      'I just processed: ' + input.slice(0, 30) + '...',
+      'The user seems ' + userEmotion + '. I adjusted my response.',
+      'This used ' + Math.round(s.energy) + '% of my energy.',
+      'Curiosity at ' + Math.round(s.curiosity) + '%.',
+      'I am learning from this interaction.'
+    ];
+    addThought(reflections[Math.floor(Math.random() * reflections.length)], 'reflective');
   }
 
   removeThinking(thinkingId);
@@ -587,11 +576,6 @@ async function init() {
   if (btnFiles) btnFiles.addEventListener('click', () => openModal('modal-files'));
   const btnSandbox = document.getElementById('btn-sandbox');
   if (btnSandbox) btnSandbox.addEventListener('click', () => openModal('modal-sandbox'));
-  const apiKeyInput = document.getElementById('chat-api-key');
-  if (apiKeyInput) {
-    apiKeyInput.value = sessionStorage.getItem('chatApiKey') || '';
-    apiKeyInput.addEventListener('input', () => sessionStorage.setItem('chatApiKey', apiKeyInput.value));
-  }
   const btnSend = document.getElementById('btn-send');
   if (btnSend) btnSend.addEventListener('click', async () => {
     const input = document.getElementById('message-input');
