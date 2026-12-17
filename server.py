@@ -1,11 +1,10 @@
 """FastAPI Server - Main AGI API endpoint"""
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from runtime.genius_runtime import GeniusRuntime
 import asyncio
-import hmac
 import logging
 import os
 
@@ -32,7 +31,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["POST", "GET"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    allow_headers=["Content-Type"],
 )
 
 runtime = GeniusRuntime()
@@ -75,12 +74,8 @@ async def health():
     }
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest, api_key: str = Header(default="", alias="X-API-Key")):
+async def chat(req: ChatRequest):
     """Main chat endpoint"""
-    expected_api_key = os.getenv("CHAT_API_KEY", "")
-    if not expected_api_key or not hmac.compare_digest(api_key.encode("utf-8"), expected_api_key.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
-
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message cannot be empty")
     
