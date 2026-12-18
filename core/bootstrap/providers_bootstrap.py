@@ -29,7 +29,7 @@ class AIProvider:
 
 
 class OpenAIDirectProvider(AIProvider):
-    """Direct OpenAI Chat Completions provider without hardcoded single model."""
+    """Direct OpenAI Chat Completions provider without hardcoded deprecated models."""
 
     endpoint = "https://api.openai.com/v1/chat/completions"
 
@@ -41,12 +41,12 @@ class OpenAIDirectProvider(AIProvider):
 
     @staticmethod
     def _discover_models() -> list[str]:
-        raw = os.getenv("OPENAI_MODELS", "").strip()
+        raw = os.getenv("OPENAI_MODELS", os.getenv("OPENAI_MODEL", "")).strip()
         if raw:
             parsed = [m.strip() for m in raw.split(",") if m.strip()]
             if parsed:
                 return parsed
-        return ["gpt-4o", "gpt-4.1", "o3-mini"]
+        return ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"]
 
     async def generate(self, prompt: str, **kwargs: Any) -> str:
         timeout = aiohttp.ClientTimeout(total=60)
@@ -56,7 +56,7 @@ class OpenAIDirectProvider(AIProvider):
         }
         temperature = float(kwargs.get("temperature", 0.2))
         max_tokens = int(kwargs.get("max_tokens", 1024))
-        last_error: Exception | None = None
+        errors: list[str] = []
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for model_name in self.models:
@@ -72,18 +72,16 @@ class OpenAIDirectProvider(AIProvider):
                     ) as resp:
                         body = await resp.text()
                         if resp.status >= 400:
-                            last_error = RuntimeError(
-                                f"OpenAI request failed ({resp.status}) for {model_name}: {body}"
-                            )
+                            errors.append(f"{model_name} ({resp.status}): {body}")
                             continue
                         data = json.loads(body)
                         self.model = model_name
                         return data["choices"][0]["message"].get("content") or ""
                 except Exception as exc:
-                    last_error = exc
+                    errors.append(f"{model_name}: {exc}")
                     continue
 
-        raise RuntimeError(f"All OpenAI models failed: {last_error}")
+        raise RuntimeError("All OpenAI models failed -> " + " | ".join(errors))
 
 
 class GeminiDirectProvider(AIProvider):
@@ -97,22 +95,23 @@ class GeminiDirectProvider(AIProvider):
 
     @staticmethod
     def _discover_models() -> list[str]:
-        raw = os.getenv("GEMINI_MODELS", "").strip()
+        raw = os.getenv("GEMINI_MODELS", os.getenv("GEMINI_MODEL", "")).strip()
         if raw:
             parsed = [m.strip().removeprefix("models/") for m in raw.split(",") if m.strip()]
             if parsed:
                 return parsed
-        return ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"]
+        return ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-pro"]
 
     async def generate(self, prompt: str, **kwargs: Any) -> str:
         timeout = aiohttp.ClientTimeout(total=60)
-        last_error: Exception | None = None
+        errors: list[str] = []
 
         async with aiohttp.ClientSession(timeout=timeout) as session:
             for model_name in self.models:
+                clean_model = model_name.removeprefix("models/")
                 url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{model_name}:generateContent?key={self.api_key}"
+                    f"{clean_model}:generateContent?key={self.api_key}"
                 )
                 payload = {
                     "contents": [{"parts": [{"text": prompt}]}],
@@ -125,9 +124,7 @@ class GeminiDirectProvider(AIProvider):
                     async with session.post(url, json=payload) as resp:
                         body = await resp.text()
                         if resp.status >= 400:
-                            last_error = RuntimeError(
-                                f"Gemini request failed ({resp.status}) for {model_name}: {body}"
-                            )
+                            errors.append(f"{clean_model} ({resp.status}): {body}")
                             continue
                         data = json.loads(body)
                         candidates = data.get("candidates") or []
@@ -140,14 +137,14 @@ class GeminiDirectProvider(AIProvider):
                         )
                         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
                         if text:
-                            self.model = model_name
+                            self.model = clean_model
                             return text
-                        last_error = RuntimeError(f"Empty Gemini response for {model_name}")
+                        errors.append(f"{clean_model}: empty response")
                 except Exception as exc:
-                    last_error = exc
+                    errors.append(f"{clean_model}: {exc}")
                     continue
 
-        raise RuntimeError(f"All Gemini models failed: {last_error}")
+        raise RuntimeError("All Gemini models failed -> " + " | ".join(errors))
 
 
 class OnlineRouterProvider(AIProvider):
@@ -206,8 +203,14 @@ class ProvidersBootstrap:
             gemini_models = self._parse_models_env("GEMINI_MODELS") or None
             configured.append(GeminiDirectProvider(api_key=gemini_key, models=gemini_models))
 
+        gateway_enabled = os.getenv("ENABLE_AI_GATEWAY", "false").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         gateway_key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
-        if gateway_key:
+        if gateway_enabled and gateway_key:
             gateway_models = self._parse_models_env("AI_GATEWAY_MODELS")
             gateway_model = os.getenv("AI_GATEWAY_MODEL", "").strip()
             model_target = gateway_models[0] if gateway_models else (gateway_model or "auto")
@@ -216,7 +219,7 @@ class ProvidersBootstrap:
 
         if not configured:
             raise RuntimeError(
-                "No online AI API key found. Set OPENAI_API_KEY, GEMINI_API_KEY, or AI_GATEWAY_API_KEY."
+                "No online AI API key found. Set OPENAI_API_KEY, GEMINI_API_KEY, or ENABLE_AI_GATEWAY=true with AI_GATEWAY_API_KEY."
             )
 
         router = OnlineRouterProvider(configured)
