@@ -2,15 +2,7 @@
 Provider Manager
 Genius AGI
 
-Central AI provider orchestration layer.
-
-Features:
-- Provider registration
-- Priority routing
-- Automatic fallback
-- Health tracking
-- Model capability routing
-- Safe shutdown
+Central AI provider orchestration layer for online providers.
 """
 
 from __future__ import annotations
@@ -20,51 +12,45 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-
 from .provider_base import (
     ProviderBase,
-    ProviderResponse,
     ProviderError,
+    ProviderResponse,
 )
-
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class ProviderStatus:
-    """
-    Runtime provider status.
-    """
+    """Runtime provider status."""
 
     name: str
-
+    priority: int = 100
     healthy: bool = True
-
     failures: int = 0
-
     successes: int = 0
-
-    metadata: dict[str, Any] = field(
-        default_factory=dict
-    )
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class ProviderManager:
-    """
-    Main provider orchestrator.
-    """
+    """Main provider orchestrator."""
 
     def __init__(self) -> None:
-
         self.providers: dict[str, ProviderBase] = {}
-
         self.priority: list[str] = []
-
         self.status: dict[str, ProviderStatus] = {}
-
         self.lock = asyncio.Lock()
 
+    def _rebuild_priority(self) -> None:
+        ordered = sorted(
+            self.providers.keys(),
+            key=lambda n: (
+                self.status[n].priority if n in self.status else 100,
+                n,
+            ),
+        )
+        self.priority = ordered
 
     async def register(
         self,
@@ -72,93 +58,35 @@ class ProviderManager:
         provider: ProviderBase,
         priority: int = 100,
     ) -> None:
-        """
-        Register provider.
-        """
-
+        """Register provider with proper priority ordering."""
         async with self.lock:
-
             self.providers[name] = provider
-
             self.status[name] = ProviderStatus(
                 name=name,
+                priority=priority,
             )
+            self._rebuild_priority()
 
-            self.priority.append(name)
-
-            self.priority.sort(
-                key=lambda item: priority
-            )
-
-
-    def get(
-        self,
-        name: str,
-    ) -> ProviderBase:
-        """
-        Get provider by name.
-        """
-
+    def get(self, name: str) -> ProviderBase:
+        """Get provider by name."""
         return self.providers[name]
 
-
-
-
-    async def unregister(
-        self,
-        name: str,
-    ) -> None:
-        """
-        Remove provider safely.
-        """
-
+    async def unregister(self, name: str) -> None:
+        """Remove provider safely."""
         async with self.lock:
-
-            provider = self.providers.get(name)
-
-            if provider:
-
+            provider = self.providers.pop(name, None)
+            if provider is not None:
                 await provider.close()
+            self.status.pop(name, None)
+            self._rebuild_priority()
 
-                del self.providers[name]
-
-
-            self.status.pop(
-                name,
-                None,
-            )
-
-
-            self.priority = [
-                item
-                for item in self.priority
-                if item != name
-            ]
-
-
-
-    async def shutdown(
-        self,
-    ) -> None:
-        """
-        Close all providers.
-        """
-
-        for provider in list(
-            self.providers.values()
-        ):
-
+    async def shutdown(self) -> None:
+        """Close all providers."""
+        for name, provider in list(self.providers.items()):
             try:
-
                 await provider.close()
-
             except Exception:
-
-                logger.exception(
-                    "Provider shutdown failed"
-                )
-
-
+                logger.exception("Provider shutdown failed for %s", name)
 
     async def generate(
         self,
@@ -167,88 +95,53 @@ class ProviderManager:
         provider: str | None = None,
         **kwargs: Any,
     ) -> ProviderResponse:
-        """
-        Generate with automatic fallback.
-        """
+        """Generate with automatic fallback across online providers."""
+        errors: list[str] = []
 
         if provider:
-            try:
-                return await self.providers[
-                    provider
-                ].generate(
-                    prompt,
-                    **kwargs,
-                )
+            target = self.providers.get(provider)
+            if target is not None:
+                try:
+                    result = await target.generate(prompt, **kwargs)
+                    st = self.status.get(provider)
+                    if st:
+                        st.successes += 1
+                        st.healthy = True
+                    return result
+                except Exception as exc:
+                    st = self.status.get(provider)
+                    if st:
+                        st.failures += 1
+                        st.healthy = False
+                    errors.append(f"{provider}: {exc}")
+                    logger.warning("Selected provider %s failed: %s", provider, exc)
 
-            except Exception as exc:
-                logger.warning(
-                    "Selected provider %s failed: %s",
-                    provider,
-                    exc,
-                )
-                
-                # fallback to other providers
-                last_error = exc
+        # First pass: healthy providers; second pass: retry unhealthy ones if all skipped
+        candidates = [n for n in self.priority if n != provider]
+        healthy_candidates = [
+            n for n in candidates if self.status.get(n, ProviderStatus(n)).healthy
+        ]
+        ordered_candidates = healthy_candidates or candidates
 
-
-        last_error = None
-
-
-        for name in self.priority:
-
-            status = self.status.get(name)
-
-
-            if status and not status.healthy:
-
+        for name in ordered_candidates:
+            target = self.providers.get(name)
+            if target is None:
                 continue
-
-
+            st = self.status.get(name)
             try:
-
-                result = await self.providers[
-                    name
-                ].generate(
-                    prompt,
-                    **kwargs,
-                )
-
-
-                if status:
-
-                    status.successes += 1
-
-                    status.healthy = True
-
-
+                result = await target.generate(prompt, **kwargs)
+                if st:
+                    st.successes += 1
+                    st.healthy = True
                 return result
-
-
             except Exception as exc:
+                if st:
+                    st.failures += 1
+                    st.healthy = False
+                errors.append(f"{name}: {exc}")
+                logger.warning("Provider %s failed: %s", name, exc)
 
-                last_error = exc
-
-
-                if status:
-
-                    status.failures += 1
-
-                    status.healthy = False
-
-
-                logger.warning(
-                    "Provider %s failed: %s",
-                    name,
-                    exc,
-                )
-
-
-        raise ProviderError(
-            f"All providers failed: {last_error}"
-        )
-
-
-
+        raise ProviderError("All providers failed: " + " | ".join(errors))
 
     async def generate_stream(
         self,
@@ -257,152 +150,80 @@ class ProviderManager:
         provider: str | None = None,
         **kwargs: Any,
     ):
-        """
-        Streaming generation with fallback.
-        """
+        """Streaming generation with fallback across online providers."""
+        errors: list[str] = []
 
         if provider:
+            target = self.providers.get(provider)
+            if target is not None:
+                try:
+                    async for chunk in target.generate_stream(prompt, **kwargs):
+                        yield chunk
+                    st = self.status.get(provider)
+                    if st:
+                        st.successes += 1
+                        st.healthy = True
+                    return
+                except Exception as exc:
+                    st = self.status.get(provider)
+                    if st:
+                        st.failures += 1
+                        st.healthy = False
+                    errors.append(f"{provider}: {exc}")
+                    logger.warning("Streaming provider %s failed: %s", provider, exc)
 
-            async for chunk in self.providers[
-                provider
-            ].generate_stream(
-                prompt,
-                **kwargs,
-            ):
+        candidates = [n for n in self.priority if n != provider]
+        healthy_candidates = [
+            n for n in candidates if self.status.get(n, ProviderStatus(n)).healthy
+        ]
+        ordered_candidates = healthy_candidates or candidates
 
-                yield chunk
-
-            return
-
-
-
-        last_error = None
-
-
-        for name in self.priority:
-
-            status = self.status.get(name)
-
-
-            if status and not status.healthy:
-
+        for name in ordered_candidates:
+            target = self.providers.get(name)
+            if target is None:
                 continue
-
-
+            st = self.status.get(name)
             try:
-
-                async for chunk in self.providers[
-                    name
-                ].generate_stream(
-                    prompt,
-                    **kwargs,
-                ):
-
+                async for chunk in target.generate_stream(prompt, **kwargs):
                     yield chunk
-
-
-                if status:
-
-                    status.successes += 1
-
-                    status.healthy = True
-
-
+                if st:
+                    st.successes += 1
+                    st.healthy = True
                 return
-
-
             except Exception as exc:
+                if st:
+                    st.failures += 1
+                    st.healthy = False
+                errors.append(f"{name}: {exc}")
+                logger.warning("Streaming provider %s failed: %s", name, exc)
 
-                last_error = exc
+        raise ProviderError("All streaming providers failed: " + " | ".join(errors))
 
-
-                if status:
-
-                    status.failures += 1
-
-                    status.healthy = False
-
-
-                logger.warning(
-                    "Streaming provider %s failed: %s",
-                    name,
-                    exc,
-                )
-
-
-        raise ProviderError(
-            f"All streaming providers failed: {last_error}"
-        )
-
-
-
-    async def health(
-        self,
-    ) -> dict[str, bool]:
-        """
-        Check providers health.
-        """
-
+    async def health(self) -> dict[str, bool]:
+        """Check providers health."""
         result: dict[str, bool] = {}
-
-
         for name, provider in self.providers.items():
-
             try:
-
                 await provider.get_model_info()
-
-
                 result[name] = True
-
-
                 if name in self.status:
-
                     self.status[name].healthy = True
-
-
             except Exception:
-
                 result[name] = False
-
-
                 if name in self.status:
-
                     self.status[name].healthy = False
-
-
         return result
 
+    def provider_count(self) -> int:
+        """Return number of providers."""
+        return len(self.providers)
 
-
-    def provider_count(
-        self,
-    ) -> int:
-        """
-        Return number of providers.
-        """
-
-        return len(
-            self.providers
-        )
-
-
-
-    def list_providers(
-        self,
-    ) -> list[str]:
-        """
-        Return providers names.
-        """
-
-        return list(
-            self.providers.keys()
-        )
-
+    def list_providers(self) -> list[str]:
+        """Return providers names."""
+        return list(self.providers.keys())
 
 
 __all__ = [
     "ProviderManager",
     "ProviderStatus",
 ]
-
