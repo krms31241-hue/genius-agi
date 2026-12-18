@@ -1,7 +1,7 @@
 """
 Genius AGI - Model Registry
 
-Central registry for every AI model known by Genius.
+Central registry for online AI models known by Genius.
 The router queries this registry to decide which model
 is most suitable for a given task.
 """
@@ -18,15 +18,11 @@ class Provider(str, Enum):
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
     OPENROUTER = "openrouter"
-    OLLAMA = "ollama"
-    VLLM = "vllm"
-    LOCAL = "local"
     GENIUS = "genius"
 
 
 class ModelType(str, Enum):
     ONLINE = "online"
-    OFFLINE = "offline"
 
 
 class TaskType(str, Enum):
@@ -48,7 +44,7 @@ class TaskType(str, Enum):
 class ModelInfo:
     name: str
     provider: Provider
-    model_type: ModelType
+    model_type: ModelType = ModelType.ONLINE
 
     enabled: bool = True
 
@@ -107,16 +103,8 @@ class ModelRegistry:
             if m.model_type == ModelType.ONLINE
         ]
 
-    def offline(self) -> List[ModelInfo]:
-        return [
-            m
-            for m in self._models.values()
-            if m.model_type == ModelType.OFFLINE
-        ]
-
     def best_for(self, task: TaskType) -> List[ModelInfo]:
-
-        models = self.enabled()
+        models = [m for m in self.enabled() if m.model_type == ModelType.ONLINE]
 
         if task == TaskType.CODING:
             return sorted(
@@ -141,11 +129,7 @@ class ModelRegistry:
 
         if task == TaskType.VISION:
             return sorted(
-                [
-                    m
-                    for m in models
-                    if m.supports_images
-                ],
+                [m for m in models if m.supports_images],
                 key=lambda m: (
                     m.vision_score,
                     m.reasoning_score,
@@ -234,31 +218,3 @@ registry.register(
         supports_json=True,
     )
 )
-
-registry.register(
-    ModelInfo(
-        name="qwen3",
-        provider=Provider.OLLAMA,
-        model_type=ModelType.OFFLINE,
-        context_window=32768,
-        coding_score=90,
-        reasoning_score=90,
-        speed_score=95,
-        cost_score=100,
-        supports_json=True,
-    )
-)
-
-registry.register(
-    ModelInfo(
-        name="llama3",
-        provider=Provider.LOCAL,
-        model_type=ModelType.OFFLINE,
-        context_window=8192,
-        coding_score=80,
-        reasoning_score=82,
-        speed_score=97,
-        cost_score=100,
-    )
-)
-
